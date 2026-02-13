@@ -1,0 +1,265 @@
+MCP Server – Job Context Service
+
+A production-grade Media Compute Platform (MCP) backend service written in Go for managing Render Job Contexts.
+
+The service demonstrates :
+
+1. Clean, modular backend architecture
+2. Optimistic concurrency control
+3. Structured logging with request tracing
+4. PostgreSQL integration using pgxpool
+5. Production-ready API design
+
+-----------------------------------------------------
+
+Overview -
+
+The MCP Server manages Render Job Contexts required by downstream systems such as:
+1. Scheduler
+2. Billing
+3. Observability
+
+Each job stores metadata, lifecycle state, cost limits, and version information to ensure safe concurrent updates.
+
+PostgreSQL acts as the single source of truth.
+
+---------------------------------------------------
+
+Tech Stack -
+
+1. Go
+2. Gin (HTTP framework)
+3. PostgreSQL
+4. pgx v5 with pgxpool
+5. Zap (structured logging)
+6. UUID (github.com/google/uuid)
+7. godotenv (dev environment support)
+
+-------------------------------------------------
+
+Architecture -
+
+The service follows a clean layered architecture:
+
+Router → Middleware → Controller → Helper → Model
+pkg/logger
+
+--------------------------------------------------
+
+Layer Responsibilities -
+
+1. Router :
+Initializes logger
+Initializes database connection pool
+Creates Gin engine
+Attaches middleware
+Registers routes
+
+2. Middleware :
+Request ID generation
+Structured logging
+
+3. Controller :
+Handles HTTP request binding and validation
+Assigns default values
+Returns appropriate HTTP status codes
+Delegates business logic to helper layer
+
+3. Helper
+Executes SQL queries
+Implements optimistic locking
+Builds dynamic filtering queries
+Handles version conflicts
+
+4. Model
+Defines the structure of a Job Context
+
+5. pkg/logger
+Centralized Zap logger initialization
+Shared logger instance
+
+------------------------------------------------
+
+Data Model (Explanation Only) -
+
+Each Job Context contains the following fields:
+
+1. JobID (UUID) – unique identifier
+2. ProjectID (UUID)
+3. UserID (UUID)
+4. Priority (string)
+5. CostLimit (float)
+6. Target (string)
+7. CurrentStatus (string)
+8. Metadata (JSONB / map[string]interface{})
+9. Version (int) – used for optimistic locking
+10. CreatedAt, UpdatedAt (timestamps)
+
+The actual struct is defined in the model package.
+
+---------------------------------------------------
+
+Database Schema -
+
+CREATE TABLE job_contexts (
+    job_id UUID PRIMARY KEY,
+    project_id UUID NOT NULL,
+    user_id UUID NOT NULL,
+    priority TEXT NOT NULL,
+    cost_limit NUMERIC,
+    target TEXT NOT NULL,
+    current_status TEXT NOT NULL,
+    metadata JSONB,
+    version INT NOT NULL DEFAULT 1,
+    created_at TIMESTAMP DEFAULT NOW(),
+    updated_at TIMESTAMP DEFAULT NOW()
+);
+
+----------------------------------------------------
+
+Environment Configuration -
+
+Database credentials are read from environment variables.
+
+Example .env file:
+
+DB_USER=postgres
+DB_PASSWORD=password
+DB_HOST=localhost
+DB_PORT=5432
+DB_NAME=job_db
+
+godotenv is used for local development.
+
+--------------------------------------------------
+
+API Endpoints -
+
+1. Create Job
+
+POST /api/v1/jobs
+
+Request body:
+{
+  "project_id": "b9c1f111-1111-4444-8888-123456789abc",
+  "user_id": "a1b2c3d4-1111-2222-3333-444455556666",
+  "priority": "high",
+  "cost_limit": 5000,
+  "target": "time-based",
+  "metadata": {"scene": "intro"}
+}
+
+Generates UUID if not provided
+Sets default status to queued
+Initializes version to 1
+Sets timestamps
+Returns 201 Created.
+
+2. Get Job
+
+GET /api/v1/jobs/:job_id
+
+Returns job details.
+Returns 404 if not found.
+
+3. Update Job Status
+
+PATCH /api/v1/jobs/:job_id/status
+
+Request body:
+{
+  "new_status": "running",
+  "version": 1
+}
+
+Returns:
+200 OK on success
+409 Conflict if version mismatch
+
+4. List Jobs
+
+GET /api/v1/jobs
+
+Optional query parameters:
+status
+priority
+
+Dynamic SQL query construction is used for filtering.
+
+5. Health Check
+
+GET /health
+
+Returns:
+{ "status": "ok" }
+
+-------------------------------------------------
+
+Concurrency Control – Optimistic Locking
+
+The service prevents lost updates using the version field:
+
+UPDATE job_contexts
+SET current_status=$1,
+    version=version+1,
+    updated_at=$2
+WHERE job_id=$3 AND version=$4
+
+If no rows are affected → version mismatch or job not found → conflict error returned.
+
+Ensures:
+
+Safe concurrent updates
+No accidental overwrites
+Reliability in distributed environments
+
+---------------------------------------------------
+
+Database Layer Highlights -
+
+Uses pgxpool for connection pooling
+Context-based queries
+Parameterized SQL (prevents injection)
+Dynamic filtering queries
+Explicit conflict error handling
+
+--------------------------------------------------
+
+Running the Service -
+
+Install dependencies:
+go mod tidy
+
+Run:
+go run cmd/main.go
+
+
+Server listens on:
+:8080
+
+----------------------------------------------------
+
+AI-Assisted Development -
+
+ChatGPT was used as an assistant for:
+
+1. Drafting controller and helper boilerplate
+2. Writing and debugging pgx queries
+3. Implementing optimistic locking for safe concurrent updates
+4. Designing structured logging middleware
+5. Enhancing error handling and API responses
+
+All architecture, concurrency strategy, and project design decisions were independently made and manually verified.
+
+---------------------------------------------------
+
+What This Project Demonstrates -
+
+1. Clean, modular backend architecture
+2. Production-style logging and tracing
+3. Optimistic concurrency control
+4. PostgreSQL + JSONB integration
+5. Safe concurrent updates
+6. RESTful API design
+7. Maintainable and scalable service structure
+
